@@ -1,46 +1,103 @@
-use rtrb::{Consumer, Producer, PushError, RingBuffer};
+//! src/spsc.rs: wait-free single-producer single-consumer queue (backed by rtrb).
+use core::fmt;
 
-pub struct SimpleConsumer<T>(Consumer<T>);
-impl<T> SimpleConsumer<T> {
-    fn new(rx: Consumer<T>) -> Self {
-        Self(rx)
+pub struct Producer<T>(rtrb::Producer<T>);
+pub struct Consumer<T>(rtrb::Consumer<T>);
+
+/// Create a bounded SPSC queue with room for `capacity` items.
+/// Allocates once, here. No allocation after this.
+pub fn bounded<T>(capacity: usize) -> (Producer<T>, Consumer<T>) {
+    let (tx, rx) = rtrb::RingBuffer::new(capacity);
+    (Producer(tx), Consumer(rx))
+}
+
+/// The queue was full. Contains the item that couldn't be pushed.
+pub struct Full<T>(pub T);
+impl<T> Full<T> {
+    pub fn into_inner(self) -> T { self.0 }
+}
+// Manual impls so that `.unwrap()` / `?` work even when `T: !Debug`.
+impl<T> fmt::Debug for Full<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str("Full(..)") }
+}
+impl<T> fmt::Display for Full<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str("queue is full") }
+}
+impl<T> core::error::Error for Full<T> {}
+
+impl<T> Producer<T> {
+    /// Push an item. If the queue is full, the item is handed back in `Err`.
+    pub fn push(&mut self, item: T) -> Result<(), Full<T>> {
+        self.0.push(item).map_err(|rtrb::PushError::Full(v)| Full(v))
     }
 
-    /// Retrieve an item from the buffer.
-    #[inline]
-    pub fn pop(&mut self) -> Option<T> {
-        self.0.pop().ok()
+    /// All-or-nothing: push every item, or push none and hand the
+    /// iterator back untouched.
+    pub fn push_batch<I>(&mut self, items: I) -> Result<(), Full<I::IntoIter>>
+    where
+        I: IntoIterator<Item = T>,
+        I::IntoIter: ExactSizeIterator,
+    {
+        let mut iter = items.into_iter();
+        let n = iter.len();
+
+        match self.0.write_chunk_uninit(n) {
+            Ok(chunk) => {
+                let written = chunk.fill_from_iter(&mut iter);
+                debug_assert_eq!(written, n, "ExactSizeIterator::len() was wrong");
+                Ok(())
+            }
+            // Not enough room. Nothing was consumed from `iter`, so it's
+            // returned exactly as it came in.
+            Err(_) => Err(Full(iter)),
+        }
     }
 
-    /// Yield up to n items (fewer if <= n items are present). Zero allocation.
-    #[inline]
-    pub fn pop_limit(&mut self, n: usize) -> impl Iterator<Item = T> + '_ {
-        let n = self.0.slots().min(n);
-        self.0.read_chunk(n).expect("n <= slots").into_iter()
+    /// Partial: push as many items as fit. Ok if everything went in,
+    /// otherwise Err with the items that didn't fit.
+    pub fn push_batch_partial<I>(&mut self, items: I) -> Result<(), Full<I::IntoIter>>
+    where
+        I: IntoIterator<Item = T>,
+        I::IntoIter: ExactSizeIterator,
+    {
+        let mut iter = items.into_iter();
+        let n = iter.len().min(self.0.slots());
+
+        // Can't fail: we're the only producer, and the consumer can only
+        // free slots, never take them. Same reasoning as `pop_batch`.
+        let chunk = self.0.write_chunk_uninit(n).expect("n <= free slots");
+        chunk.fill_from_iter(&mut iter);
+
+        if iter.len() == 0 { Ok(()) } else { Err(Full(iter)) }
     }
 
-    /// Strict and generally unrecommended, returns none unless atleast n items are available.
-    #[inline]
+    /// Number of slots currently free for writing.
+    pub fn free_slots(&self) -> usize { self.0.slots() }
+
+    /// True if the consumer has been dropped.
+    pub fn is_abandoned(&self) -> bool { self.0.is_abandoned() }
+}
+
+impl<T> Consumer<T> {
+    pub fn pop(&mut self) -> Option<T> { self.0.pop().ok() }
+
+    /// Pop up to `max` items. Only items you actually iterate are consumed;
+    /// anything left when the iterator is dropped stays in the queue.
+    pub fn pop_batch(&mut self, max: usize) -> impl Iterator<Item = T> + '_ {
+        let n = self.0.slots().min(max);
+        // Can't fail: we're the only consumer, and the producer can only add items.
+        self.0.read_chunk(n).expect("n <= available slots").into_iter()
+    }
+
+    /// Pop exactly `n` items, or nothing if fewer than `n` are available.
+    /// Useful for fixed-size frames (e.g. audio blocks).
     pub fn pop_exact(&mut self, n: usize) -> Option<impl Iterator<Item = T> + '_> {
         self.0.read_chunk(n).ok().map(|chunk| chunk.into_iter())
     }
-}
 
-pub struct SimpleProducer<T>(Producer<T>);
-impl<T> SimpleProducer<T> {
-    fn new(tx: Producer<T>) -> Self {
-        Self(tx)
-    }
+    pub fn len(&self) -> usize { self.0.slots() }
+    pub fn is_empty(&self) -> bool { self.0.is_empty() }
 
-    /// Push the item into the buffer, in the event the buffer if full,
-    /// logs a warning and returns the item.
-    #[inline]
-    pub fn push(&mut self, item: T) -> Result<(), T> {
-        self.0.push(item).map_err(|PushError::Full(v)| {eprintln!("ring buffer is full"); v})
-    }
-}
-
-pub fn bounded<T>(capacity: usize) -> (SimpleProducer<T>, SimpleConsumer<T>) {
-    let (tx, rx) = RingBuffer::new(capacity);
-    (SimpleProducer::new(tx), SimpleConsumer::new(rx))
+    /// True if the producer has been dropped.
+    pub fn is_abandoned(&self) -> bool { self.0.is_abandoned() }
 }
