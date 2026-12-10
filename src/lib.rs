@@ -1,3 +1,3 @@
 mod single;
 
-pub use single::{SimpleConsumer, SimpleProducer, Queue};
+pub use single::{SimpleConsumer, SimpleProducer, bounded};
