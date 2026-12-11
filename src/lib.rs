@@ -1,6 +1,5 @@
-mod single;
-mod multi;
+pub mod single;
+pub mod multi;
 mod error;
 
-pub use single::{Consumer, Producer, bounded};
-pub use multi::{Consumer, Producer, bounded};
+pub use error::{Full, PopError};
