@@ -13,3 +13,21 @@ impl<T> fmt::Display for Full<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str("queue is full") }
 }
 impl<T> core::error::Error for Full<T> {}
+
+/// Why a pop returned nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PopError {
+    /// Nothing available right now; producers still exist.
+    Empty,
+    /// Nothing available, and every producer is gone. Nothing more will ever arrive.
+    Disconnected,
+}
+impl fmt::Display for PopError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            PopError::Empty => "queue is empty",
+            PopError::Disconnected => "queue is empty and all producers are gone",
+        })
+    }
+}
+impl core::error::Error for PopError {}
