@@ -9,7 +9,7 @@ readme = "README.md"
 description = "Ergonomic lock-free queues: wait-free SPSC ring buffer (rtrb) and bounded MPMC queue (crossbeam) behind one consistent Producer/Consumer API"
 keywords = ["spsc", "mpmc", "lock-free", "ring-buffer", "real-time"]
 categories = ["concurrency", "data-structures"]
-exclude = [".github/", "benches/results/"]  # anything that shouldn't ship
+exclude = [".github/"]
 
 [dependencies]
 rtrb = "0.4.1"
