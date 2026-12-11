@@ -11,4 +11,4 @@ categories = ["concurrency", "data-structures"]
 
 [dependencies]
 rtrb = "0.4.1"
-crossbeam = "0.8"
+crossbeam-queue = "0.3.14"

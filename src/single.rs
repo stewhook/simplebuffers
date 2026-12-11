@@ -1,5 +1,6 @@
 //! src/spsc.rs: wait-free single-producer single-consumer queue (backed by rtrb).
-use core::fmt;
+
+use crate::error::Full;
 
 pub struct Producer<T>(rtrb::Producer<T>);
 pub struct Consumer<T>(rtrb::Consumer<T>);
@@ -10,20 +11,6 @@ pub fn bounded<T>(capacity: usize) -> (Producer<T>, Consumer<T>) {
     let (tx, rx) = rtrb::RingBuffer::new(capacity);
     (Producer(tx), Consumer(rx))
 }
-
-/// The queue was full. Contains the item that couldn't be pushed.
-pub struct Full<T>(pub T);
-impl<T> Full<T> {
-    pub fn into_inner(self) -> T { self.0 }
-}
-// Manual impls so that `.unwrap()` / `?` work even when `T: !Debug`.
-impl<T> fmt::Debug for Full<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str("Full(..)") }
-}
-impl<T> fmt::Display for Full<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str("queue is full") }
-}
-impl<T> core::error::Error for Full<T> {}
 
 impl<T> Producer<T> {
     /// Push an item. If the queue is full, the item is handed back in `Err`.
