@@ -15,6 +15,7 @@ impl<T> fmt::Display for Full<T> {
 impl<T> core::error::Error for Full<T> {}
 
 /// Why a pop returned nothing.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PopError {
     /// Nothing available right now; producers still exist.
